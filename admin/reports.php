@@ -62,6 +62,9 @@ try {
 $reportInput = $_GET['report'] ?? '';
 $report = is_string($reportInput) ? $reportInput : '';
 $allowedReports = ['daily', 'monthly', 'student', 'course'];
+$exportInput = $_GET['export'] ?? '';
+$exportCsv = $exportInput === 'csv';
+$exportPdf = $exportInput === 'pdf';
 $reportError = false;
 $rows = [];
 $summary = null;
@@ -100,6 +103,9 @@ $validDate = static function (mixed $value): bool {
 if ($report !== '' && !in_array($report, $allowedReports, true)) {
     $errors[] = 'Select a valid report type.';
     $report = '';
+}
+if ($exportInput !== '' && !$exportCsv && !$exportPdf) {
+    $errors[] = 'Select a valid report export format.';
 }
 
 $courseId = $parseId($_GET['course_id'] ?? '');
@@ -286,6 +292,200 @@ if ($report !== '' && $errors === []) {
     }
 }
 
+if (($exportCsv || $exportPdf) && $report !== '' && $errors === [] && !$reportError) {
+    $columnsByReport = [
+        'daily' => [
+            'Attendance date' => 'attendance_date',
+            'Status' => 'status',
+            'Marked at' => 'marked_at',
+            'Roll number' => 'roll_number',
+            'First name' => 'first_name',
+            'Last name' => 'last_name',
+            'Course code' => 'course_code',
+            'Course name' => 'course_name',
+            'Marked by' => 'marked_by_username',
+        ],
+        'monthly' => [
+            'Roll number' => 'roll_number',
+            'First name' => 'first_name',
+            'Last name' => 'last_name',
+            'Course code' => 'course_code',
+            'Course name' => 'course_name',
+            'Present' => 'present_count',
+            'Absent' => 'absent_count',
+            'Late' => 'late_count',
+            'Excused' => 'excused_count',
+            'Attendance percentage' => 'attendance_percentage',
+        ],
+        'student' => [
+            'Course code' => 'course_code',
+            'Course name' => 'course_name',
+            'Present' => 'present_count',
+            'Absent' => 'absent_count',
+            'Late' => 'late_count',
+            'Excused' => 'excused_count',
+            'Attendance percentage' => 'attendance_percentage',
+        ],
+        'course' => [
+            'Roll number' => 'roll_number',
+            'First name' => 'first_name',
+            'Last name' => 'last_name',
+            'Present' => 'present_count',
+            'Absent' => 'absent_count',
+            'Late' => 'late_count',
+            'Excused' => 'excused_count',
+            'Attendance percentage' => 'attendance_percentage',
+        ],
+    ];
+    $filenameDate = match ($report) {
+        'daily' => $selectedDate,
+        'monthly' => $selectedMonth,
+        default => $fromDate . '-to-' . $toDate,
+    };
+    if ($exportPdf) {
+        require_once __DIR__ . '/../config/report_pdf.php';
+        $reportTitle = [
+            'daily' => 'Daily attendance report',
+            'monthly' => 'Monthly attendance report',
+            'student' => 'Student attendance report',
+            'course' => 'Course attendance report',
+        ][$report];
+        $pdfSubtitle = match ($report) {
+            'daily' => 'Date: ' . $selectedDate . ' | ' . (
+                $selectedCourse === null ? 'All courses' : $selectedCourse['course_code']
+            ),
+            'monthly' => 'Month: ' . $selectedMonth . ' | ' . (
+                $selectedCourse === null ? 'All courses' : $selectedCourse['course_code']
+            ),
+            'student' => 'Student: ' . $selectedStudent['roll_number'] . ' - '
+                . $selectedStudent['first_name'] . ' ' . $selectedStudent['last_name']
+                . ' | ' . $fromDate . ' to ' . $toDate,
+            default => 'Course: ' . $selectedCourse['course_code'] . ' | '
+                . $fromDate . ' to ' . $toDate,
+        };
+        $pdfHeadersByReport = [
+            'daily' => ['Date', 'Course', 'Roll no.', 'Student', 'Status', 'Marked by', 'Marked at'],
+            'monthly' => ['Roll no.', 'First name', 'Last name', 'Course', 'Present', 'Absent', 'Late', 'Excused', 'Rate'],
+            'student' => ['Course', 'Present', 'Absent', 'Late', 'Excused', 'Rate'],
+            'course' => ['Roll no.', 'First name', 'Last name', 'Present', 'Absent', 'Late', 'Excused', 'Rate'],
+        ];
+        $pdfRows = [];
+        foreach ($rows as $row) {
+            if ($report === 'daily') {
+                $pdfRows[] = [
+                    $row['attendance_date'],
+                    $row['course_code'],
+                    $row['roll_number'],
+                    $row['first_name'] . ' ' . $row['last_name'],
+                    $row['status'],
+                    $row['marked_by_username'],
+                    $row['marked_at'],
+                ];
+            } elseif ($report === 'monthly') {
+                $pdfRows[] = [
+                    $row['roll_number'],
+                    $row['first_name'],
+                    $row['last_name'],
+                    $row['course_code'] . ' - ' . $row['course_name'],
+                    $row['present_count'] ?? 0,
+                    $row['absent_count'] ?? 0,
+                    $row['late_count'] ?? 0,
+                    $row['excused_count'] ?? 0,
+                    $row['attendance_percentage'] ?? 'N/A',
+                ];
+            } elseif ($report === 'student') {
+                $pdfRows[] = [
+                    $row['course_code'] . ' - ' . $row['course_name'],
+                    $row['present_count'] ?? 0,
+                    $row['absent_count'] ?? 0,
+                    $row['late_count'] ?? 0,
+                    $row['excused_count'] ?? 0,
+                    $row['attendance_percentage'] ?? 'N/A',
+                ];
+            } else {
+                $pdfRows[] = [
+                    $row['roll_number'],
+                    $row['first_name'],
+                    $row['last_name'],
+                    $row['present_count'] ?? 0,
+                    $row['absent_count'] ?? 0,
+                    $row['late_count'] ?? 0,
+                    $row['excused_count'] ?? 0,
+                    $row['attendance_percentage'] ?? 'N/A',
+                ];
+            }
+        }
+        $summaryLines = $report === 'daily'
+            ? [
+                'Records: ' . (int) ($summary['marked_count'] ?? 0),
+                'Present: ' . (int) ($summary['present_count'] ?? 0),
+                'Absent: ' . (int) ($summary['absent_count'] ?? 0),
+                'Late: ' . (int) ($summary['late_count'] ?? 0),
+                'Excused: ' . (int) ($summary['excused_count'] ?? 0),
+            ]
+            : ['Rows: ' . count($pdfRows)];
+        $pdfWeights = [
+            'daily' => [0.9, 0.9, 0.9, 1.5, 0.8, 1.1, 1.1],
+            'monthly' => [0.8, 1.0, 1.0, 1.6, 0.55, 0.55, 0.55, 0.55, 0.8],
+            'student' => [2.4, 0.7, 0.7, 0.7, 0.7, 0.9],
+            'course' => [0.8, 1.0, 1.0, 0.55, 0.55, 0.55, 0.55, 0.8],
+        ][$report];
+        $pdfContent = attendance_build_pdf_report(
+            $reportTitle,
+            $pdfSubtitle,
+            $pdfHeadersByReport[$report],
+            $pdfRows,
+            $summaryLines,
+            $pdfWeights
+        );
+        $filename = 'attendance-' . $report . '-' . $filenameDate . '.pdf';
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Content-Length: ' . strlen($pdfContent));
+        header('Cache-Control: no-store, private');
+        echo $pdfContent;
+        exit;
+    }
+
+    $filename = 'attendance-' . $report . '-' . $filenameDate . '.csv';
+    $output = fopen('php://output', 'wb');
+    if ($output === false) {
+        error_log('Unable to open attendance CSV output stream.');
+        http_response_code(500);
+        exit('The report export is temporarily unavailable.');
+    }
+
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Cache-Control: no-store, private');
+    $columns = $columnsByReport[$report];
+    if (fputcsv($output, array_keys($columns), ',', '"', '') === false) {
+        error_log('Unable to write attendance CSV header.');
+        fclose($output);
+        exit;
+    }
+    foreach ($rows as $row) {
+        $values = [];
+        foreach ($columns as $key) {
+            $rawValue = $row[$key] ?? null;
+            $value = $rawValue === null
+                ? (str_ends_with($key, '_count') ? '0' : ($key === 'attendance_percentage' ? 'N/A' : ''))
+                : (string) $rawValue;
+            if (preg_match('/\A[\p{Z}\s]*[=+\-@]/u', $value) === 1) {
+                $value = "'" . $value;
+            }
+            $values[] = $value;
+        }
+        if (fputcsv($output, $values, ',', '"', '') === false) {
+            error_log('Unable to write attendance CSV row.');
+            fclose($output);
+            exit;
+        }
+    }
+    fclose($output);
+    exit;
+}
+
 $renderRate = static function (mixed $value): string {
     return $value === null ? 'N/A' : portal_escape($value) . '%';
 };
@@ -442,13 +642,44 @@ render_admin_page_start('Reports', 'reports');
             echo portal_escape($reportTitles[$report]);
             ?>
         </h2>
+        <?php
+        $csvParameters = ['report' => $report];
+        if ($report === 'daily') {
+            $csvParameters['date'] = $selectedDate;
+            if ($courseId !== null) {
+                $csvParameters['course_id'] = $courseId;
+            }
+        } elseif ($report === 'monthly') {
+            $csvParameters['month'] = $selectedMonth;
+            if ($courseId !== null) {
+                $csvParameters['course_id'] = $courseId;
+            }
+        } elseif ($report === 'student') {
+            $csvParameters['student_id'] = $studentId;
+            $csvParameters['from'] = $fromDate;
+            $csvParameters['to'] = $toDate;
+            if ($studentSearch !== '') {
+                $csvParameters['student_search'] = $studentSearch;
+            }
+        } else {
+            $csvParameters['course_id'] = $courseId;
+            $csvParameters['from'] = $fromDate;
+            $csvParameters['to'] = $toDate;
+        }
+        $csvUrl = 'reports.php?' . http_build_query($csvParameters + ['export' => 'csv']);
+        $pdfUrl = 'reports.php?' . http_build_query($csvParameters + ['export' => 'pdf']);
+        ?>
         <div class="report-toolbar no-print">
             <p class="muted">
                 <?= $report === 'monthly'
                     ? portal_escape($monthDate->format('F Y')) . ($selectedCourse === null ? ' | All courses' : ' | ' . portal_escape($selectedCourse['course_code']))
                     : 'Generated from saved attendance records' ?>
             </p>
-            <button type="button" class="button secondary" onclick="window.print()">Print report</button>
+            <div class="actions">
+                <a class="button secondary" href="<?= portal_escape($csvUrl) ?>">Download CSV</a>
+                <a class="button secondary" href="<?= portal_escape($pdfUrl) ?>">Download PDF</a>
+                <button type="button" class="button secondary" onclick="window.print()">Print report</button>
+            </div>
         </div>
         <?php if ($report === 'daily'): ?>
             <p class="muted">

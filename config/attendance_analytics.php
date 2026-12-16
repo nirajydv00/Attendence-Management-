@@ -30,6 +30,42 @@ function attendance_percentage_from_counts(int $present, int $absent, int $late)
     return round(100 * ($present + $late) / $eligibleRecords, 1);
 }
 
+function attendance_consecutive_classes_to_threshold(
+    int $present,
+    int $absent,
+    int $late,
+    float $threshold
+): ?int {
+    if (
+        $present < 0
+        || $absent < 0
+        || $late < 0
+        || !is_finite($threshold)
+        || $threshold < 0
+        || $threshold > 100
+    ) {
+        throw new InvalidArgumentException('Invalid attendance target inputs.');
+    }
+
+    $eligibleRecords = $present + $absent + $late;
+    if ($eligibleRecords === 0) {
+        return null;
+    }
+
+    $attendedRecords = $present + $late;
+    if ($attendedRecords * 100 >= $threshold * $eligibleRecords) {
+        return 0;
+    }
+    if ($threshold === 100.0) {
+        return null;
+    }
+
+    return (int) ceil(
+        (($threshold * $eligibleRecords) - (100 * $attendedRecords))
+        / (100 - $threshold)
+    );
+}
+
 function attendance_parse_date(mixed $value, string $format): DateTimeImmutable|false
 {
     if (!is_string($value)) {

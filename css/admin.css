@@ -2380,3 +2380,174 @@ form textarea,
         gap: 8px;
     }
 }
+
+.student-target-panel {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 22px;
+}
+
+.student-target-panel h2 {
+    margin-bottom: 8px;
+}
+
+.student-target-panel .notice {
+    display: inline-block;
+    margin: 0;
+    font-weight: 650;
+}
+
+.student-target-panel > p {
+    max-width: 420px;
+}
+
+.dashboard-schedule {
+    display: grid;
+    gap: 12px;
+    list-style: none;
+}
+
+.dashboard-schedule li {
+    display: grid;
+    gap: 3px;
+    padding: 12px;
+    background: #f7f9fc;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+
+.dashboard-schedule li strong {
+    color: #1d4ed8;
+}
+
+@media (max-width: 600px) {
+    .student-target-panel {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .student-target-panel > p {
+        max-width: none;
+    }
+}
+
+.dashboard-notifications {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin: 0 0 18px;
+}
+
+.dashboard-notification {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 60px;
+    padding: 14px 17px;
+    color: #263d5e;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    text-decoration: none;
+    font-weight: 650;
+}
+
+.dashboard-notification:hover {
+    border-color: #9db8ea;
+    background: #f8fbff;
+}
+
+.notification-badge {
+    display: inline-grid;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0 8px;
+    place-items: center;
+    color: #fff;
+    background: #315fc5;
+    border-radius: 999px;
+    font-size: 13px;
+}
+
+.daily-attendance-chart {
+    grid-auto-columns: minmax(56px, 1fr);
+}
+
+@media (max-width: 600px) {
+    .dashboard-notifications {
+        grid-template-columns: 1fr;
+    }
+
+    .daily-attendance-chart {
+        grid-auto-columns: 48px;
+    }
+}
+
+.calendar-status-markers {
+    display: flex;
+    min-height: 7px;
+    align-items: center;
+    gap: 3px;
+}
+
+.calendar-status-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    flex: 0 0 7px;
+    background: #6478d4;
+    border-radius: 50%;
+}
+
+.calendar-status-present { background: #16a36a; }
+.calendar-status-absent { background: #e05252; }
+.calendar-status-late { background: #e69b19; }
+.calendar-status-excused { background: #6478d4; }
+
+.student-notifications .notice {
+    margin-bottom: 12px;
+}
+
+.student-notification-list {
+    display: grid;
+    gap: 10px;
+    list-style: none;
+}
+
+.student-notification-list li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 12px;
+    background: #f8faff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+
+.student-notification-list time {
+    color: var(--muted-ink);
+    font-size: 12px;
+}
+
+.student-notification-list .muted {
+    grid-column: 2 / -1;
+    margin-top: 0;
+}
+
+@media (max-width: 600px) {
+    .student-notification-list li {
+        grid-template-columns: 1fr auto;
+    }
+
+    .student-notification-list time {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+
+    .student-notification-list .muted {
+        grid-column: 1 / -1;
+    }
+}

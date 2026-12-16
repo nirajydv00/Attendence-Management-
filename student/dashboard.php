@@ -36,6 +36,10 @@ $monthCourses = [];
 $calendarRecords = [];
 $monthHistory = [];
 $recentHistory = [];
+$requestUpdates = [];
+$requestNotificationsReady = false;
+$studentTimetable = [];
+$studentTimetableReady = false;
 $databaseError = false;
 
 try {
@@ -107,14 +111,14 @@ try {
     $monthCourses = $monthCourseQuery->fetchAll(PDO::FETCH_ASSOC);
 
     $calendarQuery = $conn->prepare(
-        'SELECT attendance_date, COUNT(*) AS record_count
+        'SELECT attendance_date, status, COUNT(*) AS record_count
          FROM attendance
          WHERE student_id = ? AND attendance_date >= ? AND attendance_date < ?
-         GROUP BY attendance_date'
+         GROUP BY attendance_date, status'
     );
     $calendarQuery->execute([(int) $student['id'], $monthStart, $nextMonthStart]);
     foreach ($calendarQuery->fetchAll(PDO::FETCH_ASSOC) as $record) {
-        $calendarRecords[$record['attendance_date']] = (int) $record['record_count'];
+        $calendarRecords[$record['attendance_date']][$record['status']] = (int) $record['record_count'];
     }
 
     $monthHistoryQuery = $conn->prepare(
@@ -137,6 +141,52 @@ try {
     );
     $recentQuery->execute([(int) $student['id']]);
     $recentHistory = $recentQuery->fetchAll(PDO::FETCH_ASSOC);
+
+    $timetableCheck = $conn->prepare(
+        'SELECT COUNT(*)
+         FROM information_schema.tables
+         WHERE table_schema = DATABASE() AND table_name = ?'
+    );
+    $timetableCheck->execute(['faculty_timetable']);
+    $studentTimetableReady = (int) $timetableCheck->fetchColumn() === 1;
+    if ($studentTimetableReady) {
+        $timetableQuery = $conn->prepare(
+            "SELECT t.day_of_week, t.start_time, t.end_time, t.classroom,
+                    c.course_code, c.course_name
+             FROM faculty_timetable t
+             JOIN course_enrollments ce
+               ON ce.course_id = t.course_id AND ce.student_id = ?
+             JOIN courses c ON c.id = t.course_id
+             JOIN users u ON u.id = t.faculty_user_id
+                        AND u.role = 'faculty' AND u.is_active = 1
+             ORDER BY t.day_of_week, t.start_time, c.course_code"
+        );
+        $timetableQuery->execute([(int) $student['id']]);
+        $studentTimetable = $timetableQuery->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    $requestTableCheck = $conn->prepare(
+        'SELECT COUNT(*)
+         FROM information_schema.tables
+         WHERE table_schema = DATABASE() AND table_name = ?'
+    );
+    $requestTableCheck->execute(['student_requests']);
+    $requestNotificationsReady = (int) $requestTableCheck->fetchColumn() === 1;
+    if ($requestNotificationsReady) {
+        $requestUpdatesQuery = $conn->prepare(
+            "SELECT r.request_type, r.status, r.reviewed_at, r.review_notes,
+                    c.course_code
+             FROM student_requests r
+             LEFT JOIN courses c ON c.id = r.course_id
+             WHERE r.student_id = ?
+               AND r.status IN ('Approved', 'Rejected')
+               AND r.reviewed_at >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 30 DAY)
+             ORDER BY r.reviewed_at DESC, r.id DESC
+             LIMIT 5"
+        );
+        $requestUpdatesQuery->execute([(int) $student['id']]);
+        $requestUpdates = $requestUpdatesQuery->fetchAll(PDO::FETCH_ASSOC);
+    }
 } catch (PDOException $e) {
     log_database_failure($e, 'Student dashboard attendance queries');
     $databaseError = true;
@@ -163,6 +213,25 @@ $overallPercentage = $attendanceStats['attendance_percentage'] ?? null;
 $overallStatusClass = $overallPercentage === null
     ? 'notice info'
     : ((float) $overallPercentage < $attendanceThreshold ? 'notice error' : 'notice success');
+$presentCount = (int) ($attendanceStats['present_count'] ?? 0);
+$absentCount = (int) ($attendanceStats['absent_count'] ?? 0);
+$lateCount = (int) ($attendanceStats['late_count'] ?? 0);
+$eligibleCount = $presentCount + $absentCount + $lateCount;
+$targetClasses = attendance_consecutive_classes_to_threshold(
+    $presentCount,
+    $absentCount,
+    $lateCount,
+    $attendanceThreshold
+);
+$weekdays = [
+    1 => 'Monday',
+    2 => 'Tuesday',
+    3 => 'Wednesday',
+    4 => 'Thursday',
+    5 => 'Friday',
+    6 => 'Saturday',
+    7 => 'Sunday',
+];
 
 render_student_page_start('Student Dashboard', 'dashboard');
 ?>
@@ -171,6 +240,47 @@ render_student_page_start('Student Dashboard', 'dashboard');
 <?php endif; ?>
 <?php if ($databaseError): ?>
     <div class="notice error" role="alert">Attendance information is temporarily unavailable.</div>
+<?php endif; ?>
+<?php if (!$databaseError): ?>
+    <section class="panel student-notifications" aria-labelledby="student-notifications-heading">
+        <div class="panel-heading">
+            <div>
+                <p class="eyebrow">Updates</p>
+                <h2 id="student-notifications-heading">Notifications</h2>
+            </div>
+            <a class="button secondary" href="requests.php">My requests</a>
+        </div>
+        <?php if ($overallPercentage !== null && (float) $overallPercentage < $attendanceThreshold): ?>
+            <p class="notice error" role="status">
+                Your overall attendance is below the <?= student_escape(number_format($attendanceThreshold, 1)) ?>% warning threshold.
+            </p>
+        <?php endif; ?>
+        <?php if (!$requestNotificationsReady): ?>
+            <p class="muted">Request updates are unavailable until the student-portal migration is applied.</p>
+        <?php elseif ($requestUpdates === []): ?>
+            <p class="muted">No recent request decisions.</p>
+        <?php else: ?>
+            <ul class="student-notification-list">
+                <?php foreach ($requestUpdates as $requestUpdate): ?>
+                    <li>
+                        <strong class="request-status status-<?= strtolower(student_escape($requestUpdate['status'])) ?>">
+                            <?= student_escape($requestUpdate['status']) ?>
+                        </strong>
+                        <span>
+                            <?= student_escape(ucwords(str_replace('_', ' ', $requestUpdate['request_type']))) ?>
+                            <?= $requestUpdate['course_code'] === null ? '' : ' · ' . student_escape($requestUpdate['course_code']) ?>
+                        </span>
+                        <time datetime="<?= student_escape($requestUpdate['reviewed_at']) ?>">
+                            <?= student_escape($requestUpdate['reviewed_at']) ?>
+                        </time>
+                        <?php if ($requestUpdate['review_notes'] !== null && $requestUpdate['review_notes'] !== ''): ?>
+                            <span class="muted"><?= student_escape($requestUpdate['review_notes']) ?></span>
+                        <?php endif; ?>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
+    </section>
 <?php endif; ?>
 
 <section class="welcome-banner student-welcome">
@@ -223,6 +333,65 @@ render_student_page_start('Student Dashboard', 'dashboard');
     </p>
 </section>
 
+<section class="panel student-target-panel" aria-labelledby="attendance-target-heading">
+    <div>
+        <p class="eyebrow">Attendance target</p>
+        <h2 id="attendance-target-heading">Your path to <?= student_escape(number_format($attendanceThreshold, 1)) ?>%</h2>
+        <?php if ($databaseError || $attendanceStats === null): ?>
+            <p class="muted">Your target calculation is temporarily unavailable.</p>
+        <?php elseif ($eligibleCount === 0): ?>
+            <p class="muted">No eligible attendance is recorded yet. Attend upcoming classes to build your attendance rate.</p>
+        <?php elseif ($targetClasses === null): ?>
+            <p class="notice error" role="status">
+                Reaching 100% requires no further absences; a finite number of attended classes cannot offset recorded absences.
+            </p>
+        <?php elseif ($targetClasses === 0): ?>
+            <p class="notice success" role="status">You have met the configured attendance target.</p>
+        <?php else: ?>
+            <p class="notice info" role="status">
+                Attend the next <?= number_format($targetClasses) ?> eligible
+                <?= $targetClasses === 1 ? 'class' : 'classes' ?> consecutively to reach the configured target.
+            </p>
+        <?php endif; ?>
+    </div>
+    <p class="muted">
+        Estimate assumes each upcoming class is attended. Present and Late count as attended;
+        Excused records are excluded from this calculation.
+    </p>
+</section>
+
+<section class="panel">
+    <div class="panel-heading">
+        <div>
+            <p class="eyebrow">Weekly schedule</p>
+            <h2>My timetable</h2>
+        </div>
+    </div>
+    <?php if ($databaseError): ?>
+        <p class="muted">Your timetable is temporarily unavailable.</p>
+    <?php elseif (!$studentTimetableReady): ?>
+        <p class="muted">Your timetable will appear after the faculty-module migration is applied.</p>
+    <?php elseif ($studentTimetable === []): ?>
+        <p class="muted">No timetable entries are available for your enrolled courses.</p>
+    <?php else: ?>
+        <div class="table-wrap">
+            <table class="admin-table">
+                <thead><tr><th>Day</th><th>Time</th><th>Course</th><th>Classroom</th></tr></thead>
+                <tbody>
+                    <?php foreach ($studentTimetable as $entry): ?>
+                        <tr>
+                            <td><?= student_escape($weekdays[(int) $entry['day_of_week']] ?? 'Unknown') ?></td>
+                            <td><?= student_escape(substr((string) $entry['start_time'], 0, 5)) ?>–<?= student_escape(substr((string) $entry['end_time'], 0, 5)) ?></td>
+                            <td><?= student_escape($entry['course_code'] . ' - ' . $entry['course_name']) ?></td>
+                            <td><?= student_escape($entry['classroom']) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+</section>
+
 <section class="panel">
     <div class="panel-heading calendar-heading">
         <div>
@@ -248,7 +417,13 @@ render_student_page_start('Student Dashboard', 'dashboard');
                     (int) $selectedMonth->format('n'),
                     $day
                 )->format('Y-m-d');
-                $recordCount = $calendarRecords[$dateValue] ?? 0;
+                $dateStatuses = $calendarRecords[$dateValue] ?? [];
+                $recordCount = array_sum($dateStatuses);
+                $statusSummary = implode(', ', array_map(
+                    static fn (string $status, int $count): string => $status . ': ' . $count,
+                    array_keys($dateStatuses),
+                    array_values($dateStatuses)
+                ));
                 $classes = ['calendar-day'];
                 if ($dateValue === $today) {
                     $classes[] = 'is-today';
@@ -259,10 +434,15 @@ render_student_page_start('Student Dashboard', 'dashboard');
                 ?>
                 <span class="<?= implode(' ', $classes) ?>"
                     role="gridcell"
-                    aria-label="<?= student_escape($dateValue) ?>, <?= $recordCount ?> attendance records">
+                    aria-label="<?= student_escape($dateValue) ?><?= $statusSummary === '' ? ', no attendance' : ', ' . student_escape($statusSummary) ?>">
                     <span><?= $day ?></span>
                     <?php if ($recordCount > 0): ?>
-                        <span class="calendar-indicator"><?= $recordCount ?></span>
+                        <span class="calendar-status-markers" aria-hidden="true">
+                            <?php foreach ($dateStatuses as $status => $count): ?>
+                                <i class="calendar-status-dot calendar-status-<?= strtolower(student_escape($status)) ?>"></i>
+                            <?php endforeach; ?>
+                        </span>
+                        <span class="calendar-indicator"><?= number_format($recordCount) ?></span>
                     <?php endif; ?>
                 </span>
             <?php endif; ?>
@@ -270,7 +450,10 @@ render_student_page_start('Student Dashboard', 'dashboard');
     </div>
     <div class="calendar-legend">
         <span><i class="legend-dot today-dot"></i> Today</span>
-        <span><i class="legend-dot attendance-dot"></i> Attendance recorded</span>
+        <span><i class="calendar-status-dot calendar-status-present"></i> Present</span>
+        <span><i class="calendar-status-dot calendar-status-absent"></i> Absent</span>
+        <span><i class="calendar-status-dot calendar-status-late"></i> Late</span>
+        <span><i class="calendar-status-dot calendar-status-excused"></i> Excused</span>
     </div>
 </section>
 

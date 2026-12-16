@@ -90,9 +90,12 @@ $studentOptions = [];
 $globalStats = null;
 $analyticsTotals = null;
 $monthlyTrend = [];
+$dailyTrend = [];
+$dailyTrendHasRecords = false;
 $courseAnalytics = [];
 $studentAnalytics = [];
 $studentsBelowThreshold = [];
+$lowAttendanceAlertCount = 0;
 $topAttendanceStudents = [];
 $calendarRecords = [];
 $statusCounts = array_fill_keys(['Present', 'Absent', 'Late', 'Excused'], 0);
@@ -104,6 +107,8 @@ $facultyStats = [
     'pending_requests' => 0,
 ];
 $recentActivity = [];
+$pendingRequestCount = 0;
+$pendingRequestsReady = false;
 $auditReady = false;
 $auditReasonReady = false;
 
@@ -236,6 +241,78 @@ try {
     }
     unset($monthRow);
 
+    if (!$isFaculty) {
+        $dailyTrendEnd = $today;
+        if ($analyticsToValue < $dailyTrendEnd) {
+            $dailyTrendEnd = $analyticsToValue;
+        }
+        $dailyTrendStart = $today->modify('-13 days');
+        if ($analyticsFromValue > $dailyTrendStart) {
+            $dailyTrendStart = $analyticsFromValue;
+        }
+
+        if ($dailyTrendStart <= $dailyTrendEnd) {
+            $dailyConditions = ['a.attendance_date >= ?', 'a.attendance_date <= ?'];
+            $dailyParameters = [
+                $dailyTrendStart->format('Y-m-d'),
+                $dailyTrendEnd->format('Y-m-d'),
+            ];
+            if ($courseId !== null) {
+                $dailyConditions[] = 'a.course_id = ?';
+                $dailyParameters[] = $courseId;
+            }
+            if ($studentId !== null) {
+                $dailyConditions[] = 'a.student_id = ?';
+                $dailyParameters[] = $studentId;
+            }
+            $dailyScope = portal_course_scope_clause($conn, 'a.course_id');
+            $dailyQuery = $conn->prepare(
+                "SELECT a.attendance_date,
+                        COUNT(*) AS total_records,
+                        SUM(CASE WHEN a.status = 'Present' THEN 1 ELSE 0 END) AS present_count,
+                        SUM(CASE WHEN a.status = 'Absent' THEN 1 ELSE 0 END) AS absent_count,
+                        SUM(CASE WHEN a.status = 'Late' THEN 1 ELSE 0 END) AS late_count,
+                        SUM(CASE WHEN a.status = 'Excused' THEN 1 ELSE 0 END) AS excused_count
+                 FROM attendance a
+                 WHERE " . implode(' AND ', $dailyConditions) . $dailyScope['sql'] . '
+                 GROUP BY a.attendance_date
+                 ORDER BY a.attendance_date'
+            );
+            $dailyQuery->execute(array_merge($dailyParameters, $dailyScope['parameters']));
+            $dailyRowsByDate = [];
+            foreach ($dailyQuery->fetchAll(PDO::FETCH_ASSOC) as $dailyRow) {
+                $dailyRowsByDate[$dailyRow['attendance_date']] = $dailyRow;
+                $dailyTrendHasRecords = true;
+            }
+
+            $dailyPeriod = new DatePeriod(
+                $dailyTrendStart,
+                new DateInterval('P1D'),
+                $dailyTrendEnd->modify('+1 day')
+            );
+            foreach ($dailyPeriod as $dailyDate) {
+                $dailyKey = $dailyDate->format('Y-m-d');
+                $dailyRow = $dailyRowsByDate[$dailyKey] ?? [
+                    'total_records' => 0,
+                    'present_count' => 0,
+                    'absent_count' => 0,
+                    'late_count' => 0,
+                    'excused_count' => 0,
+                ];
+                foreach (['total_records', 'present_count', 'absent_count', 'late_count', 'excused_count'] as $countField) {
+                    $dailyRow[$countField] = (int) $dailyRow[$countField];
+                }
+                $dailyRow['attendance_date'] = $dailyKey;
+                $dailyRow['attendance_percentage'] = attendance_percentage_from_counts(
+                    $dailyRow['present_count'],
+                    $dailyRow['absent_count'],
+                    $dailyRow['late_count']
+                );
+                $dailyTrend[] = $dailyRow;
+            }
+        }
+    }
+
     $courseScope = portal_course_scope_clause($conn, 'c.id');
     $courseAttendanceConditions = ['a.attendance_date >= ?', 'a.attendance_date <= ?'];
     $courseAttendanceParameters = [$analyticsFrom, $analyticsTo];
@@ -346,6 +423,7 @@ try {
         static fn (array $studentRow): bool => $studentRow['attendance_percentage'] !== null
             && $studentRow['attendance_percentage'] < $attendanceThreshold
     ));
+    $lowAttendanceAlertCount = count($studentsBelowThreshold);
     usort(
         $studentsBelowThreshold,
         static fn (array $left, array $right): int => ($left['attendance_percentage']
@@ -378,6 +456,23 @@ try {
         $globalStats = $globalStatsQuery->fetch(PDO::FETCH_ASSOC);
         if ($globalStats === false) {
             throw new RuntimeException('Dashboard overview query returned no result.');
+        }
+
+        $requestTableCheck = $conn->prepare(
+            'SELECT COUNT(*)
+             FROM information_schema.tables
+             WHERE table_schema = DATABASE() AND table_name = ?'
+        );
+        $requestTableCheck->execute(['student_requests']);
+        $pendingRequestsReady = (int) $requestTableCheck->fetchColumn() === 1;
+        if ($pendingRequestsReady) {
+            $pendingRequestQuery = $conn->prepare(
+                "SELECT COUNT(*)
+                 FROM student_requests
+                 WHERE status = 'Pending'"
+            );
+            $pendingRequestQuery->execute();
+            $pendingRequestCount = (int) $pendingRequestQuery->fetchColumn();
         }
     } else {
         $facultyUserId = (int) $_SESSION['user_id'];
@@ -623,6 +718,23 @@ render_admin_page_start($isFaculty ? 'Faculty Dashboard' : 'Admin Dashboard', 'd
 </section>
 <?php endif; ?>
 
+<?php if (!$isFaculty): ?>
+    <section class="dashboard-notifications" aria-label="Dashboard notifications">
+        <a class="dashboard-notification" href="requests.php">
+            <span>Pending student requests</span>
+            <strong class="notification-badge">
+                <?= $dataError || !$pendingRequestsReady ? '—' : number_format($pendingRequestCount) ?>
+            </strong>
+        </a>
+        <a class="dashboard-notification" href="#low-attendance-alerts">
+            <span>Low-attendance alerts</span>
+            <strong class="notification-badge">
+                <?= $dataError ? '—' : number_format($lowAttendanceAlertCount) ?>
+            </strong>
+        </a>
+    </section>
+<?php endif; ?>
+
 <section class="panel analytics-panel">
     <div class="panel-heading">
         <div>
@@ -783,8 +895,47 @@ render_admin_page_start($isFaculty ? 'Faculty Dashboard' : 'Admin Dashboard', 'd
     </section>
 </div>
 
-<div class="analytics-grid">
+<?php if (!$isFaculty): ?>
     <section class="panel">
+        <div class="panel-heading">
+            <div>
+                <p class="eyebrow">Daily trend</p>
+                <h2>Attendance over the last 14 days</h2>
+                <p class="muted">Uses the selected course, student, and date filters.</p>
+            </div>
+        </div>
+        <?php if ($dataError): ?>
+            <p class="notice error" role="alert">Daily attendance trend is temporarily unavailable.</p>
+        <?php elseif (!$dailyTrendHasRecords): ?>
+            <p class="muted">No attendance records match this period and filter.</p>
+        <?php else: ?>
+            <div class="analytics-chart daily-attendance-chart" role="list" aria-label="Daily attendance percentage for up to 14 days">
+                <?php foreach ($dailyTrend as $dailyRow): ?>
+                    <?php
+                    $dailyRate = $dailyRow['attendance_percentage'];
+                    $dailyDate = DateTimeImmutable::createFromFormat('!Y-m-d', $dailyRow['attendance_date']);
+                    $dailyLabel = $dailyDate->format('M j');
+                    ?>
+                    <div class="analytics-chart-column" role="listitem">
+                        <div class="analytics-chart-track">
+                            <?php if ($dailyRate !== null): ?>
+                                <span class="analytics-chart-bar"
+                                    style="height: <?= portal_escape((string) $dailyRate) ?>%"
+                                    title="<?= portal_escape(number_format($dailyRate, 1)) ?>%"></span>
+                            <?php endif; ?>
+                        </div>
+                        <strong><?= $dailyRate === null ? 'N/A' : portal_escape(number_format($dailyRate, 1)) . '%' ?></strong>
+                        <span><?= portal_escape($dailyLabel) ?></span>
+                        <small><?= number_format($dailyRow['total_records']) ?> records</small>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </section>
+<?php endif; ?>
+
+<div class="analytics-grid">
+    <section class="panel" id="low-attendance-alerts">
         <h2>Students below <?= portal_escape(number_format($attendanceThreshold, 1)) ?>%</h2>
         <p class="muted">Students with recorded, non-excused attendance in the selected range.</p>
         <?php if ($dataError): ?>
