@@ -9,10 +9,12 @@ A web-based attendance management system built using PHP, MySQL, HTML, CSS, and 
 - Student and faculty management.
 - Course management and faculty course assignments.
 - Attendance marking, editing, and history.
-- Student attendance requests.
+- Assigned-course faculty correction request review.
+- Student attendance requests, profile editing, and status updates.
 - Attendance reports and analytics.
+- CSV and paginated PDF report downloads, plus print-friendly reports.
 - Date-range, course, and student filters.
-- Monthly attendance trends and course comparisons.
+- Daily and monthly attendance trends, course comparisons, and dashboard alerts.
 - Attendance audit logging.
 - Responsive user interface.
 

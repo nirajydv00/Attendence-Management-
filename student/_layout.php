@@ -36,6 +36,10 @@ function render_student_page_start(string $title, string $activePage): void
                 <svg class="nav-icon" aria-hidden="true"><use href="../images/icons.svg#icon-requests"></use></svg>
                 <span>My Requests</span>
             </a>
+            <a href="profile.php"<?= $activePage === 'profile' ? ' class="active" aria-current="page"' : '' ?>>
+                <svg class="nav-icon" aria-hidden="true"><use href="../images/icons.svg#icon-profile"></use></svg>
+                <span>My Profile</span>
+            </a>
         </nav>
         <form class="sidebar-logout" action="../logout.php" method="post">
             <input type="hidden" name="csrf_token" value="<?= $safeCsrfToken ?>">

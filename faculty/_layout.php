@@ -28,7 +28,7 @@ function render_faculty_page_start(string $title, string $activePage): void
             </button>
         </div>
         <nav class="sidebar-nav">
-            <a href="../admin/dashboard.php"<?= $activePage === 'dashboard' ? ' class="active" aria-current="page"' : '' ?>>
+            <a href="dashboard.php"<?= $activePage === 'dashboard' ? ' class="active" aria-current="page"' : '' ?>>
                 <svg class="nav-icon" aria-hidden="true"><use href="../images/icons.svg#icon-dashboard"></use></svg>
                 <span>Dashboard</span>
             </a>
@@ -43,6 +43,10 @@ function render_faculty_page_start(string $title, string $activePage): void
             <a href="records.php"<?= $activePage === 'records' ? ' class="active" aria-current="page"' : '' ?>>
                 <svg class="nav-icon" aria-hidden="true"><use href="../images/icons.svg#icon-history"></use></svg>
                 <span>Attendance Records</span>
+            </a>
+            <a href="requests.php"<?= $activePage === 'requests' ? ' class="active" aria-current="page"' : '' ?>>
+                <svg class="nav-icon" aria-hidden="true"><use href="../images/icons.svg#icon-requests"></use></svg>
+                <span>Correction Requests</span>
             </a>
             <a href="../admin/reports.php"<?= $activePage === 'reports' ? ' class="active" aria-current="page"' : '' ?>>
                 <svg class="nav-icon" aria-hidden="true"><use href="../images/icons.svg#icon-reports"></use></svg>
