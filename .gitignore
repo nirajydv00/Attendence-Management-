@@ -1,0 +1,33 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+config/secrets.php
+*.pem
+*.key
+
+# Database backups and local data
+*.sql.gz
+*.bak
+*.dump
+*.sqlite
+*.sqlite3
+
+# Logs and temporary files
+*.log
+*.tmp
+.DS_Store
+
+# Dependencies
+/vendor/
+/node_modules/
+
+# IDE and OS files
+.vscode/
+.idea/
+Thumbs.db
+
+# Runtime files
+/cache/
+/tmp/
+/sessions/
