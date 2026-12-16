@@ -2,12 +2,45 @@
 
 require_once __DIR__ . '/session.php';
 
+$portalUserId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
+$portalRole = $_SESSION['role'] ?? null;
+
 if (
-    !isset($_SESSION['user_id'])
-    || !in_array($_SESSION['role'] ?? null, ['admin', 'faculty', 'coordinator'], true)
+    !is_int($portalUserId)
+    || $portalUserId < 1
+    || !in_array($portalRole, ['admin', 'faculty', 'coordinator'], true)
 ) {
     header('Location: ../login.php');
     exit;
+}
+
+// Fail closed: every protected portal request must verify the
+// current account status in the database.
+try {
+    require_once __DIR__ . '/database.php';
+
+    $activeAccountQuery = $conn->prepare(
+        'SELECT id FROM users
+         WHERE id = ? AND role = ? AND is_active = 1
+         LIMIT 1'
+    );
+    $activeAccountQuery->execute([$portalUserId, $portalRole]);
+
+    if ($activeAccountQuery->fetchColumn() === false) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+        header('Location: ../login.php');
+        exit;
+    }
+} catch (Throwable $e) {
+    if ($e instanceof PDOException) {
+        log_database_failure($e, 'Portal active-account validation');
+    } else {
+        error_log('Portal active-account validation could not initialize.');
+    }
+
+    http_response_code(503);
+    exit('Portal authentication is temporarily unavailable. Please try again later.');
 }
 
 session_csrf_token();

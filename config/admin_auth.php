@@ -1,16 +1,11 @@
 <?php
 
-require_once __DIR__ . '/session.php';
+require_once __DIR__ . '/portal_auth.php';
 
-if (
-    !isset($_SESSION['user_id']) ||
-    ($_SESSION['role'] ?? null) !== 'admin'
-) {
+if (($_SESSION['role'] ?? null) !== 'admin') {
     header('Location: ../login.php');
     exit;
 }
-
-session_csrf_token();
 
 function admin_csrf_token(): string
 {
